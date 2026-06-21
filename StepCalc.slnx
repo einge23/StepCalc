@@ -1,3 +1,9 @@
 <Solution>
-  <Project Path="StepCalc/StepCalc.csproj" />
+  <Folder Name="/src/">
+    <Project Path="StepCalc.Protocol/StepCalc.Protocol.csproj" />
+    <Project Path="StepCalc/StepCalc.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="StepCalc.Protocol.Tests/StepCalc.Protocol.Tests.csproj" />
+  </Folder>
 </Solution>
