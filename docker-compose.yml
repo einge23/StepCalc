@@ -1,0 +1,33 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: stepcalc-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${SQLSERVER_SA_PASSWORD:-StepCalc_dev_12345!}
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+
+  sqlserver-init:
+    image: mcr.microsoft.com/mssql-tools:latest
+    depends_on:
+      - sqlserver
+    environment:
+      SQLSERVER_SA_PASSWORD: ${SQLSERVER_SA_PASSWORD:-StepCalc_dev_12345!}
+    volumes:
+      - ./docker/sqlserver/init:/docker-entrypoint-initdb.d:ro
+    command: >
+      bash -c '
+      for i in {1..60}; do
+        /opt/mssql-tools/bin/sqlcmd -S sqlserver -U sa -P "$$SQLSERVER_SA_PASSWORD" -Q "SELECT 1" && break;
+        sleep 2;
+      done;
+      /opt/mssql-tools/bin/sqlcmd -S sqlserver -U sa -P "$$SQLSERVER_SA_PASSWORD" -i /docker-entrypoint-initdb.d/01-create-database.sql
+      '
+    restart: "no"
+
+volumes:
+  sqlserver-data:

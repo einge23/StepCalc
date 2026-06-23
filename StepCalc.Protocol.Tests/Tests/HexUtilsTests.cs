@@ -1,6 +1,7 @@
 ﻿
 
 using StepCalc.Protocol.Utilities;
+using Xunit;
 
 namespace StepCalc.Protocol.Tests.Tests;
 

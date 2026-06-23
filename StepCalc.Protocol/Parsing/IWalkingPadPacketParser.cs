@@ -11,4 +11,8 @@ public interface IWalkingPadPacketParser
     WalkingPadTrainingStatus? TryParseTrainingStatus(
         ReadOnlySpan<byte> data,
         DateTimeOffset timestamp);
+
+    WalkingPadStatus? TryParseWalkingPadStatus(
+        ReadOnlySpan<byte> data,
+        DateTimeOffset timestamp);
 }

@@ -1,7 +1,10 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="StepCalc.Api/StepCalc.Api.csproj" />
+    <Project Path="StepCalc.Client/StepCalc.Client.csproj" />
+    <Project Path="StepCalc.Database/StepCalc.Database.csproj" />
     <Project Path="StepCalc.Protocol/StepCalc.Protocol.csproj" />
-    <Project Path="StepCalc/StepCalc.csproj" />
+    <Project Path="StepCalc.WindowsBle/StepCalc.WindowsBle.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="StepCalc.Protocol.Tests/StepCalc.Protocol.Tests.csproj" />

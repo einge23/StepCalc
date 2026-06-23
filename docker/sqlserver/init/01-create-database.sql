@@ -1,0 +1,5 @@
+IF DB_ID(N'StepCalc') IS NULL
+BEGIN
+    CREATE DATABASE [StepCalc];
+END;
+GO
