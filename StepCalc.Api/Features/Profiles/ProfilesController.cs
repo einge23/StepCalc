@@ -12,6 +12,15 @@ public sealed class ProfilesController(
     IValidator<CreateProfileRequest> createProfileRequestValidator)
     : ControllerBase
 {
+    [HttpGet]
+    public async Task<ActionResult<IReadOnlyList<Models.Profile>>> GetProfiles(
+        CancellationToken cancellationToken = default)
+    {
+        var profiles = await profilesRepository.GetAllAsync(cancellationToken);
+
+        return Ok(profiles);
+    }
+
     [HttpPost]
     public async Task<ActionResult<int>> CreateProfile(
         [FromBody] CreateProfileRequest request,

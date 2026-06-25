@@ -1,6 +1,7 @@
 using System.Data;
 using Dapper;
 using StepCalc.Api.Data;
+using StepCalc.Api.Features.WalkingPad.Workouts.Models;
 using StepCalc.Api.Runtime.Models;
 
 namespace StepCalc.Api.Features.WalkingPad.Workouts.Repositories;
@@ -8,6 +9,65 @@ namespace StepCalc.Api.Features.WalkingPad.Workouts.Repositories;
 public sealed class WorkoutsRepository(IDbConnectionFactory dbConnectionFactory)
     : IWorkoutsRepository
 {
+    public async Task<IReadOnlyList<Workout>> GetByProfileIdAsync(
+        int profileId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection =
+            await dbConnectionFactory.OpenConnectionAsync(cancellationToken);
+
+        var command = new CommandDefinition(
+            "workout.StoGetWorkoutsByProfileId",
+            new { ProfileId = profileId },
+            commandType: CommandType.StoredProcedure,
+            cancellationToken: cancellationToken);
+
+        var workouts = await connection.QueryAsync<Workout>(command);
+
+        return workouts.ToArray();
+    }
+
+    public async Task<WorkoutDetails?> GetByIdAsync(
+        int workoutId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection =
+            await dbConnectionFactory.OpenConnectionAsync(cancellationToken);
+
+        var command = new CommandDefinition(
+            "workout.StoGetWorkoutById",
+            new { WorkoutId = workoutId },
+            commandType: CommandType.StoredProcedure,
+            cancellationToken: cancellationToken);
+
+        await using var results = await connection.QueryMultipleAsync(command);
+
+        var workout = await results.ReadSingleOrDefaultAsync<Workout>();
+
+        if (workout is null)
+        {
+            return null;
+        }
+
+        var intervals = await results.ReadAsync<WorkoutInterval>();
+
+        return new WorkoutDetails
+        {
+            WorkoutId = workout.WorkoutId,
+            ProfileId = workout.ProfileId,
+            WorkoutState = workout.WorkoutState,
+            StartedAt = workout.StartedAt,
+            EndedAt = workout.EndedAt,
+            DurationSeconds = workout.DurationSeconds,
+            SpeedKmh = workout.SpeedKmh,
+            DistanceKm = workout.DistanceKm,
+            TotalDistanceKm = workout.TotalDistanceKm,
+            TotalCalories = workout.TotalCalories,
+            TotalSteps = workout.TotalSteps,
+            Intervals = intervals.ToArray()
+        };
+    }
+
     public async Task<int> SaveCompletedWorkoutAsync(
         CompletedWorkout workout,
         CancellationToken cancellationToken = default)

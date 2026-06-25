@@ -14,6 +14,10 @@ public sealed class Workout
 
     public int DurationSeconds { get; init; }
 
+    public decimal SpeedKmh { get; init; }
+
+    public decimal DistanceKm { get; init; }
+
     public decimal TotalDistanceKm { get; init; }
 
     public decimal TotalCalories { get; init; }

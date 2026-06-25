@@ -4,7 +4,7 @@ BEGIN
 END;
 GO
 
-IF OBJECT_ID(N'workout.Workout', N'U') IS NULL
+IF OBJECT_ID(N'workout.Workouts', N'U') IS NULL
 BEGIN
     CREATE TABLE workout.Workouts
     (
