@@ -6,6 +6,7 @@ using StepCalc.Api.Features.Calculate.Services;
 using StepCalc.Api.Features.Profiles.ApiModels;
 using StepCalc.Api.Features.Profiles.Repositories;
 using StepCalc.Api.Features.WalkingPad;
+using StepCalc.Api.Features.WalkingPad.Workouts.Repositories;
 using StepCalc.Api.Options;
 using StepCalc.Api.Runtime;
 using StepCalc.Client.Abstractions;
@@ -46,9 +47,10 @@ builder.Services.AddSingleton<IWalkingPadRuntime, WalkingPadRuntime>();
 
 builder.Services.AddSingleton<IWalkingPadWorkoutRuntime, WalkingPadWorkoutRuntime>();
 
-builder.Services.AddScoped<IProfilesRepository, ProfilesRepository>();
+builder.Services.AddSingleton<IProfilesRepository, ProfilesRepository>();
 builder.Services.AddScoped<IValidator<CreateProfileRequest>, CreateProfileRequestValidator>();
-builder.Services.AddScoped<ICalculateStepsService, CalculateStepsStepsService>();
+builder.Services.AddSingleton<ICalculateStepsService, CalculateStepsStepsService>();
+builder.Services.AddSingleton<IWorkoutsRepository, WorkoutsRepository>();
 
 builder.Services.AddOpenApi();
 

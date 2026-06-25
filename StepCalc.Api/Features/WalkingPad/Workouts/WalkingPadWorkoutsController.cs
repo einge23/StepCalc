@@ -9,14 +9,25 @@ public sealed class WalkingPadWorkoutsController(IWalkingPadWorkoutRuntime worko
     : ControllerBase
 {
     [HttpPost("start")]
-    public async Task<ActionResult<WalkingPadWorkoutSession>> StartWorkout(
+    public async Task<IActionResult> StartWorkout(
+        [FromBody] StartWalkingPadWorkoutRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.ProfileId <= 0)
+        {
+            return BadRequest(new
+            {
+                error = "ProfileId must be greater than zero."
+            });
+        }
+
         try
         {
-            var workout = await workoutRuntime.StartWorkoutAsync(cancellationToken);
+            await workoutRuntime.StartWorkoutAsync(
+                request.ProfileId,
+                cancellationToken);
 
-            return Ok(workout);
+            return Accepted();
         }
         catch (InvalidOperationException ex)
         {
@@ -25,19 +36,7 @@ public sealed class WalkingPadWorkoutsController(IWalkingPadWorkoutRuntime worko
                 error = ex.Message
             });
         }
-    }
-
-    [HttpPost("current/stop")]
-    public async Task<ActionResult<WalkingPadWorkoutSession>> StopCurrentWorkout(
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var workout = await workoutRuntime.StopCurrentWorkoutAsync(cancellationToken);
-
-            return Ok(workout);
-        }
-        catch (InvalidOperationException ex)
+        catch (KeyNotFoundException ex)
         {
             return NotFound(new
             {
@@ -46,29 +45,22 @@ public sealed class WalkingPadWorkoutsController(IWalkingPadWorkoutRuntime worko
         }
     }
 
-    [HttpGet("current")]
-    public ActionResult<WalkingPadWorkoutSession> GetCurrentWorkout()
+    [HttpPost("current/stop")]
+    public async Task<ActionResult<int>> StopCurrentWorkout(
+        CancellationToken cancellationToken)
     {
-        var workout = workoutRuntime.CurrentWorkout;
+        try
+        {
+            var workoutId = await workoutRuntime.StopWorkoutAsync(cancellationToken);
 
-        return workout is null
-            ? NotFound()
-            : Ok(workout);
-    }
-
-    [HttpGet]
-    public ActionResult<IReadOnlyList<WalkingPadWorkoutSession>> GetCompletedWorkouts()
-    {
-        return Ok(workoutRuntime.CompletedWorkouts);
-    }
-
-    [HttpGet("{workoutId:guid}")]
-    public ActionResult<WalkingPadWorkoutSession> GetWorkout(Guid workoutId)
-    {
-        var workout = workoutRuntime.GetWorkout(workoutId);
-
-        return workout is null
-            ? NotFound()
-            : Ok(workout);
+            return Ok(workoutId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return NotFound(new
+            {
+                error = ex.Message
+            });
+        }
     }
 }

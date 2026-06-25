@@ -113,6 +113,10 @@ public class WalkingPadClient : IWalkingPadClient
             {
                 // Expected.
             }
+            catch (ObjectDisposedException) when (_pollingCts.IsCancellationRequested)
+            {
+                // Expected when shutdown cancels polling while a WinRT BLE write is in flight.
+            }
         }
 
         _pollingCts.Dispose();
@@ -223,11 +227,22 @@ public class WalkingPadClient : IWalkingPadClient
     
     private async Task PollStatusLoopAsync(CancellationToken cancellationToken)
     {
-        while (!cancellationToken.IsCancellationRequested)
+        try
         {
-            await RequestStatusAsync(cancellationToken);
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await RequestStatusAsync(cancellationToken);
 
-            await Task.Delay(_options.PollingInterval, cancellationToken);
+                await Task.Delay(_options.PollingInterval, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Expected.
+        }
+        catch (ObjectDisposedException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Expected when shutdown cancels polling while a WinRT BLE write is in flight.
         }
     }
     

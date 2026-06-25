@@ -4,15 +4,10 @@ namespace StepCalc.Api.Runtime;
 
 public interface IWalkingPadWorkoutRuntime
 {
-    WalkingPadWorkoutSession? CurrentWorkout { get; }
-
-    IReadOnlyList<WalkingPadWorkoutSession> CompletedWorkouts { get; }
-
-    Task<WalkingPadWorkoutSession> StartWorkoutAsync(
+    Task StartWorkoutAsync(
+        int profileId,
         CancellationToken cancellationToken = default);
 
-    Task<WalkingPadWorkoutSession> StopCurrentWorkoutAsync(
+    public Task<int> StopWorkoutAsync(
         CancellationToken cancellationToken = default);
-
-    WalkingPadWorkoutSession? GetWorkout(Guid workoutId);
 }

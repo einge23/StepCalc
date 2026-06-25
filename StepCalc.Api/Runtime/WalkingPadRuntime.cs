@@ -165,9 +165,16 @@ public class WalkingPadRuntime : IWalkingPadRuntime, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _connectionLock.Dispose();
+        _walkingPadClient.StatusChanged -= OnStatusChanged;
 
-        await _walkingPadClient.DisposeAsync();
+        try
+        {
+            await _walkingPadClient.DisposeAsync();
+        }
+        finally
+        {
+            _connectionLock.Dispose();
+        }
     }
 
     private async Task EnsureConnectedAsync(CancellationToken cancellationToken)

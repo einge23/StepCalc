@@ -1,9 +1,14 @@
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
-using StepCalc.Api.Features.WalkingPad.Workouts;
+using StepCalc.Api.Features.Calculate.Services;
+using StepCalc.Api.Features.Profiles.Mappers;
+using StepCalc.Api.Features.Profiles.Repositories;
+using StepCalc.Api.Features.WalkingPad;
+using StepCalc.Api.Features.WalkingPad.Workouts.Repositories;
 using StepCalc.Api.Options;
+using StepCalc.Api.Runtime.Models;
 using StepCalc.Client.Abstractions;
 using StepCalc.Client.Events;
-using StepCalc.Protocol.Models;
 
 namespace StepCalc.Api.Runtime;
 
@@ -13,290 +18,134 @@ public sealed class WalkingPadWorkoutRuntime : IWalkingPadWorkoutRuntime
     private readonly IWalkingPadClient _walkingPadClient;
     private readonly WalkingPadOptions _walkingPadOptions;
     private readonly ILogger<WalkingPadWorkoutRuntime> _logger;
+    private readonly IWorkoutsRepository _workoutRepository;
+    private readonly IProfilesRepository _profilesRepository;
+    private readonly ICalculateStepsService _calculateStepsService;
+    private readonly IHubContext<WalkingPadHub> _hubContext;
     private readonly object _sync = new();
 
-    private readonly List<WorkoutIntervalState> _intervals = [];
-    private readonly List<WalkingPadWorkoutSession> _completedWorkouts = [];
-    private WorkoutSessionState? _currentWorkout;
+    private ActiveWorkout? _activeWorkout;
 
     public WalkingPadWorkoutRuntime(
         IWalkingPadRuntime walkingPadRuntime,
         IWalkingPadClient walkingPadClient,
         IOptions<WalkingPadOptions> walkingPadOptions,
-        ILogger<WalkingPadWorkoutRuntime> logger)
+        ILogger<WalkingPadWorkoutRuntime> logger,
+        IWorkoutsRepository workoutRepository,
+        IProfilesRepository profilesRepository,
+        ICalculateStepsService calculateStepsService,
+        IHubContext<WalkingPadHub> hubContext)
     {
         _walkingPadRuntime = walkingPadRuntime;
         _walkingPadClient = walkingPadClient;
         _walkingPadOptions = walkingPadOptions.Value;
         _logger = logger;
+        _workoutRepository = workoutRepository;
+        _profilesRepository = profilesRepository;
+        _calculateStepsService = calculateStepsService;
+        _hubContext = hubContext;
 
         _walkingPadClient.StatusChanged += OnStatusChanged;
     }
 
-    public WalkingPadWorkoutSession? CurrentWorkout
-    {
-        get
-        {
-            lock (_sync)
-            {
-                return _currentWorkout is null
-                    ? null
-                    : CreateSnapshot(_currentWorkout, DateTimeOffset.Now);
-            }
-        }
-    }
-
-    public IReadOnlyList<WalkingPadWorkoutSession> CompletedWorkouts
-    {
-        get
-        {
-            lock (_sync)
-            {
-                return _completedWorkouts.ToArray();
-            }
-        }
-    }
-
-    public async Task<WalkingPadWorkoutSession> StartWorkoutAsync(
+    public async Task StartWorkoutAsync(
+        int profileId,
         CancellationToken cancellationToken = default)
     {
-        lock (_sync)
+        var profile = await _profilesRepository.GetByIdAsync(profileId, cancellationToken)
+                      ?? throw new KeyNotFoundException($"Profile {profileId} was not found.");
+
+        if (!ProfileWalkingProfileMapper.TryToWalkingProfile(
+                profile,
+                speed: null,
+                out var walkingProfile,
+                out var error))
         {
-            if (_currentWorkout is not null)
-            {
-                throw new InvalidOperationException("A WalkingPad workout is already running.");
-            }
-
-            _intervals.Clear();
-            _currentWorkout = new WorkoutSessionState(
-                Guid.NewGuid(),
-                DateTimeOffset.Now);
+            throw new InvalidOperationException(error);
         }
-
-        try
-        {
-            await _walkingPadRuntime.StartPollingAsync(cancellationToken);
-            await _walkingPadRuntime.StartBeltAsync(cancellationToken);
-
-            var currentStatus = _walkingPadRuntime.CurrentStatus;
-            if (currentStatus is not null)
-            {
-                TrackStatus(currentStatus);
-            }
-
-            return CurrentWorkout!;
-        }
-        catch
-        {
-            lock (_sync)
-            {
-                _intervals.Clear();
-                _currentWorkout = null;
-            }
-
-            throw;
-        }
-    }
-
-    public async Task<WalkingPadWorkoutSession> StopCurrentWorkoutAsync(
-        CancellationToken cancellationToken = default)
-    {
-        WorkoutSessionState workout;
-        DateTimeOffset endedAt;
 
         lock (_sync)
         {
-            if (_currentWorkout is null)
+            if (_activeWorkout is not null)
             {
-                throw new InvalidOperationException("No WalkingPad workout is running.");
+                throw new InvalidOperationException("A workout is already running.");
             }
 
-            endedAt = DateTimeOffset.Now;
-            workout = _currentWorkout with
+            _activeWorkout = new ActiveWorkout
             {
-                EndedAt = endedAt
+                ProfileId = profileId,
+                Profile = walkingProfile,
+                StartedAt = DateTimeOffset.Now
             };
-
-            CloseCurrentInterval(endedAt);
         }
 
+        await _walkingPadRuntime.StartPollingAsync(cancellationToken);
+        await _walkingPadRuntime.StartBeltAsync(cancellationToken);
+    }
+    
+    public async Task<int> StopWorkoutAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ActiveWorkout workout;
+
+        lock (_sync)
+        {
+            if (_activeWorkout is null)
+            {
+                throw new InvalidOperationException("No workout is running.");
+            }
+
+            var now = DateTimeOffset.Now;
+
+            _activeWorkout.CloseCurrentInterval(now);
+            _activeWorkout.EndedAt = now;
+
+            workout = _activeWorkout;
+            _activeWorkout = null;
+        }
+
+        await _walkingPadRuntime.StopBeltAsync(cancellationToken);
+
+        var completedWorkout = workout.ToCompletedWorkout(_calculateStepsService);
+
+        return await _workoutRepository.SaveCompletedWorkoutAsync(
+            completedWorkout,
+            cancellationToken);
+    }
+    
+    private void OnStatusChanged(
+        object? sender,
+        WalkingPadStatusChangedEventArgs args)
+    {
+        ActiveWorkoutSnapshot? snapshot = null;
+
+        lock (_sync)
+        {
+            if (_activeWorkout is null)
+            {
+                return;
+            }
+
+            _activeWorkout.ApplyStatus(args.Status);
+            snapshot = _activeWorkout.ToSnapshot(
+                _calculateStepsService,
+                args.Status.Timestamp);
+        }
+
+        _ = BroadcastWorkoutSnapshotAsync(snapshot);
+    }
+
+    private async Task BroadcastWorkoutSnapshotAsync(ActiveWorkoutSnapshot snapshot)
+    {
         try
         {
-            await _walkingPadRuntime.StopBeltAsync(cancellationToken);
+            await _hubContext.Clients.All.SendAsync(
+                "walkingPadWorkoutChanged",
+                snapshot);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to stop WalkingPad belt after workout ended.");
+            _logger.LogWarning(ex, "Failed to broadcast walking pad workout update.");
         }
-
-        lock (_sync)
-        {
-            var completed = CreateSnapshot(workout, endedAt);
-
-            _completedWorkouts.Add(completed);
-            _intervals.Clear();
-            _currentWorkout = null;
-
-            return completed;
-        }
-    }
-
-    public WalkingPadWorkoutSession? GetWorkout(Guid workoutId)
-    {
-        lock (_sync)
-        {
-            if (_currentWorkout?.Id == workoutId)
-            {
-                return CreateSnapshot(_currentWorkout, DateTimeOffset.Now);
-            }
-
-            return _completedWorkouts.FirstOrDefault(workout => workout.Id == workoutId);
-        }
-    }
-
-    private void OnStatusChanged(object? sender, WalkingPadStatusChangedEventArgs args)
-    {
-        TrackStatus(args.Status);
-    }
-
-    private void TrackStatus(WalkingPadStatus status)
-    {
-        lock (_sync)
-        {
-            if (_currentWorkout is null)
-            {
-                return;
-            }
-
-            var timestamp = status.Timestamp;
-
-            if (_intervals.Count == 0)
-            {
-                _intervals.Add(new WorkoutIntervalState(
-                    Guid.NewGuid(),
-                    timestamp,
-                    status.SpeedKmh));
-
-                return;
-            }
-
-            var currentInterval = _intervals[^1];
-            if (currentInterval.SpeedKmh == status.SpeedKmh)
-            {
-                return;
-            }
-
-            CloseCurrentInterval(timestamp);
-
-            _intervals.Add(new WorkoutIntervalState(
-                Guid.NewGuid(),
-                timestamp,
-                status.SpeedKmh));
-        }
-    }
-
-    private void CloseCurrentInterval(DateTimeOffset endedAt)
-    {
-        if (_intervals.Count == 0)
-        {
-            return;
-        }
-
-        var currentInterval = _intervals[^1];
-        if (currentInterval.EndedAt is not null)
-        {
-            return;
-        }
-
-        _intervals[^1] = currentInterval with
-        {
-            EndedAt = endedAt
-        };
-    }
-
-    private WalkingPadWorkoutSession CreateSnapshot(
-        WorkoutSessionState workout,
-        DateTimeOffset snapshotAt)
-    {
-        var intervals = _intervals
-            .Select(interval => CreateIntervalSnapshot(interval, snapshotAt))
-            .ToArray();
-
-        return new WalkingPadWorkoutSession
-        {
-            Id = workout.Id,
-            State = workout.EndedAt is null
-                ? WalkingPadWorkoutState.Running
-                : WalkingPadWorkoutState.Completed,
-            StartedAt = workout.StartedAt,
-            EndedAt = workout.EndedAt,
-            Intervals = intervals,
-            TotalTime = intervals.Aggregate(
-                TimeSpan.Zero,
-                (total, interval) => total + interval.Duration),
-            TotalDistanceKm = intervals.Sum(interval => interval.DistanceKm),
-            TotalCalories = intervals.Sum(interval => interval.Calories)
-        };
-    }
-
-    private WalkingPadWorkoutInterval CreateIntervalSnapshot(
-        WorkoutIntervalState interval,
-        DateTimeOffset snapshotAt)
-    {
-        var endedAt = interval.EndedAt ?? snapshotAt;
-        var duration = endedAt - interval.StartedAt;
-
-        if (duration < TimeSpan.Zero)
-        {
-            duration = TimeSpan.Zero;
-        }
-
-        var distanceKm = CalculateDistanceKm(interval.SpeedKmh, duration);
-
-        return new WalkingPadWorkoutInterval
-        {
-            Id = interval.Id,
-            StartedAt = interval.StartedAt,
-            EndedAt = interval.EndedAt,
-            SpeedKmh = interval.SpeedKmh,
-            Duration = duration,
-            DistanceKm = distanceKm,
-            Calories = CalculateCalories(interval.SpeedKmh, duration)
-        };
-    }
-
-    private static decimal CalculateDistanceKm(decimal speedKmh, TimeSpan duration)
-    {
-        return speedKmh * (decimal)duration.TotalHours;
-    }
-
-    private decimal CalculateCalories(decimal speedKmh, TimeSpan duration)
-    {
-        if (speedKmh <= 0m || duration <= TimeSpan.Zero)
-        {
-            return 0m;
-        }
-
-        var speedMetersPerMinute = speedKmh * 1000m / 60m;
-        var vo2 = 0.1m * speedMetersPerMinute + 3.5m;
-        var met = vo2 / 3.5m;
-        var caloriesPerMinute = met * 3.5m * _walkingPadOptions.EstimatedUserWeightKg / 200m;
-
-        return caloriesPerMinute * (decimal)duration.TotalMinutes;
-    }
-
-    private sealed record WorkoutSessionState(
-        Guid Id,
-        DateTimeOffset StartedAt)
-    {
-        public DateTimeOffset? EndedAt { get; init; }
-    }
-
-    private sealed record WorkoutIntervalState(
-        Guid Id,
-        DateTimeOffset StartedAt,
-        decimal SpeedKmh)
-    {
-        public DateTimeOffset? EndedAt { get; init; }
     }
 }
